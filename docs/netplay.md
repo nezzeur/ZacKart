@@ -1,6 +1,6 @@
 # Mode réseau : analyse et plan
 
-État : **étape 0 validée.** Aucun code de jeu n'a été modifié.
+État : **étapes 0 et 1 faites.** Aucun code de jeu n'a été modifié.
 
 Analyse faite sur le commit `ce0f935`. Les numéros de ligne correspondent à ce commit.
 Sauf mention « mesuré », les conclusions viennent de la lecture du code, pas d'une partie jouée.
@@ -250,6 +250,24 @@ Il n'y a ni chiffrement ni mot de passe : à réserver au réseau local.
 - Tests : un faux réseau à graine fixe (latence, pertes, doublons, désordre), puis de vrais sockets
   sur `127.0.0.1`. Réussite : 10 000 images identiques des deux côtés. S'y ajoutent des paquets
   invalides ou tronqués.
+
+Lancer les tests, sans ROM :
+
+```bash
+cmake -S src/netplay -B build/netplay
+cmake --build build/netplay --config Release
+ctest --test-dir build/netplay -C Release --output-on-failure
+```
+
+Essai à la main, dans deux terminaux ou sur deux PC (sous Windows avec Visual Studio, le programme
+est dans `build/netplay/Release/`). Les deux empreintes affichées à la fin doivent être identiques :
+
+```bash
+./build/netplay/netplay_peer --host 7777
+./build/netplay/netplay_peer --join 127.0.0.1:7777
+```
+
+Pas encore géré : si l'autre joueur disparaît en pleine partie, le module attend sans limite (étape 4).
 
 ### Compiler le jeu sans ROM
 
