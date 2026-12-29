@@ -1,6 +1,6 @@
 /**
  * Tests du module réseau, sans le jeu ni la ROM.
- * Usage : netplay_test [protocol|refusal|session|network|sockets]   (sans argument : tous)
+ * Usage : netplay_test [protocol|replay|refusal|session|network|sockets]   (sans argument : tous)
  */
 
 #include <stdio.h>
@@ -9,6 +9,7 @@
 #include <time.h>
 
 #include "netplay.h"
+#include "netplay_replay.h"
 #include "netplay_socket.h"
 
 #define FRAMES 10000
@@ -212,6 +213,107 @@ static void test_protocol(void) {
     extreme = netplay_input_sanitize(extreme);
     CHECK(extreme.buttons == 0xFF3F && extreme.stick_x == -85 && extreme.stick_y == 85);
     printf("protocol : octets exacts, tailles et valeurs fausses, 1000000 paquets aleatoires : OK\n");
+}
+
+/* ---------- Enregistrement d'une course ---------- */
+
+/** Copie les `size` premiers octets de `source` dans un nouveau fichier, avec un octet modifié si offset >= 0. */
+static FILE* copy_file(FILE* source, long size, long offset, int value) {
+    FILE* copy = tmpfile();
+    CHECK(copy != NULL);
+    rewind(source);
+    for (long i = 0; i < size; i++) {
+        int byte = fgetc(source);
+        CHECK(byte != EOF);
+        fputc(i == offset ? value : byte, copy);
+    }
+    rewind(copy);
+    return copy;
+}
+
+static void test_replay(void) {
+    static NetplayReplayFrame frames[FRAMES];
+    static const uint8_t expected[] = {
+        'S', 'K', 'N', 'R', 0, 1, 8, 1, 0, 7, 0xAB, 0xCD, 1, 2, 3, 4, 5, 6, 7, 8, // en-tête
+        0x80, 0x10, 0xAB, 85,                                                    // joueur 1
+    };
+    const NetplayReplayHeader header = { 8, 1, { 0, 7 }, 0xABCD, 0x0102030405060708ull };
+    const long header_size = 20, frame_size = NETPLAY_NUM_PLAYERS * 4 + NETPLAY_HASH_COUNT * 8;
+    NetplayReplayHeader read_header;
+    NetplayReplayFrame read;
+    uint8_t start[sizeof(expected)];
+    FILE* file = tmpfile();
+    FILE* copy;
+
+    // Valeurs de référence de FNV-1a 64 bits.
+    CHECK(netplay_hash_bytes(NETPLAY_HASH_INIT, "", 0) == 0xcbf29ce484222325ull);
+    CHECK(netplay_hash_bytes(NETPLAY_HASH_INIT, "foobar", 6) == 0x85944171f73967e8ull);
+    CHECK(netplay_hash_f32(NETPLAY_HASH_INIT, 1.0f) != netplay_hash_f32(NETPLAY_HASH_INIT, 1.0f + 1.1920929e-7f));
+
+    CHECK(file != NULL);
+    CHECK(netplay_replay_write_header(file, &header));
+    for (int f = 0; f < FRAMES; f++) {
+        for (int p = 0; p < NETPLAY_NUM_PLAYERS; p++) {
+            frames[f].inputs[p] = random_input();
+        }
+        for (int i = 0; i < NETPLAY_HASH_COUNT; i++) {
+            frames[f].hashes[i] = (uint64_t) random_u32() << 32 | random_u32();
+        }
+        if (f == 0) {
+            frames[f].inputs[0].buttons = 0x8010;
+            frames[f].inputs[0].stick_x = -85;
+            frames[f].inputs[0].stick_y = 85;
+        }
+        CHECK(netplay_replay_write_frame(file, &frames[f]));
+    }
+    CHECK(ftell(file) == header_size + FRAMES * frame_size);
+
+    // Mêmes octets sous Linux et Windows, puis relecture complète.
+    rewind(file);
+    CHECK(fread(start, sizeof(start), 1, file) == 1 && memcmp(start, expected, sizeof(expected)) == 0);
+    rewind(file);
+    CHECK(netplay_replay_read_header(file, &read_header) == NETPLAY_REPLAY_OK);
+    CHECK(read_header.track == 8 && read_header.cc == 1 && read_header.characters[0] == 0 &&
+          read_header.characters[1] == 7 && read_header.seed == 0xABCD &&
+          read_header.options_hash == header.options_hash);
+    for (int f = 0; f < FRAMES; f++) {
+        CHECK(netplay_replay_read_frame(file, &read) == NETPLAY_REPLAY_OK);
+        for (int p = 0; p < NETPLAY_NUM_PLAYERS; p++) {
+            CHECK(same_input(read.inputs[p], frames[f].inputs[p]));
+        }
+        CHECK(memcmp(read.hashes, frames[f].hashes, sizeof(read.hashes)) == 0);
+    }
+    CHECK(netplay_replay_read_frame(file, &read) == NETPLAY_REPLAY_END);
+
+    // Fichier coupé à chaque octet possible des deux premières images.
+    for (long size = 0; size < header_size + 2 * frame_size; size++) {
+        long rest = size - header_size;
+        copy = copy_file(file, size, -1, 0);
+        if (rest < 0) {
+            CHECK(netplay_replay_read_header(copy, &read_header) == NETPLAY_REPLAY_INVALID);
+        } else {
+            CHECK(netplay_replay_read_header(copy, &read_header) == NETPLAY_REPLAY_OK);
+            for (; rest >= frame_size; rest -= frame_size) {
+                CHECK(netplay_replay_read_frame(copy, &read) == NETPLAY_REPLAY_OK);
+            }
+            CHECK(netplay_replay_read_frame(copy, &read) ==
+                  (rest == 0 ? NETPLAY_REPLAY_END : NETPLAY_REPLAY_TRUNCATED));
+        }
+        fclose(copy);
+    }
+
+    copy = copy_file(file, header_size, 0, 'X'); // signature
+    CHECK(netplay_replay_read_header(copy, &read_header) == NETPLAY_REPLAY_INVALID);
+    fclose(copy);
+    copy = copy_file(file, header_size, 5, 2); // version
+    CHECK(netplay_replay_read_header(copy, &read_header) == NETPLAY_REPLAY_INVALID);
+    fclose(copy);
+    copy = copy_file(file, header_size + frame_size, header_size + 2, 86); // stick impossible
+    CHECK(netplay_replay_read_header(copy, &read_header) == NETPLAY_REPLAY_OK);
+    CHECK(netplay_replay_read_frame(copy, &read) == NETPLAY_REPLAY_INVALID);
+    fclose(copy);
+    fclose(file);
+    printf("replay : %d images relues a l'identique, fichiers coupes ou abimes : OK\n", FRAMES);
 }
 
 /* ---------- Connexion refusée ---------- */
@@ -581,8 +683,8 @@ int main(int argc, char** argv) {
         const char* name;
         void (*run)(void);
     } tests[] = {
-        { "protocol", test_protocol }, { "refusal", test_refusal }, { "session", test_session },
-        { "network", test_network },   { "sockets", test_sockets },
+        { "protocol", test_protocol }, { "replay", test_replay },   { "refusal", test_refusal },
+        { "session", test_session },   { "network", test_network }, { "sockets", test_sockets },
     };
     bool found = false;
 

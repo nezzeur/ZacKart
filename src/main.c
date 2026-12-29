@@ -41,6 +41,9 @@
 #include "port/Engine.h"
 #include "engine/Matrix.h"
 #include "engine/TrackBrowser.h"
+#ifdef ENABLE_NETPLAY
+#include "netplay/netplay_game.h"
+#endif
 
 // Declarations (not in this file)
 void func_80091B78(void);
@@ -395,6 +398,9 @@ void read_controllers(void) {
     osContStartReadData(&gSIEventMesgQueue);
     // osRecvMesg(&gSIEventMesgQueue, &msg, OS_MESG_BLOCK);
     osContGetReadData(gControllerPads);
+#ifdef ENABLE_NETPLAY
+    netplay_game_update_pads(gControllerPads);
+#endif
     update_controller(0);
     update_controller(1);
     update_controller(2);
@@ -1113,6 +1119,9 @@ void update_gamestate(void) {
              * In laymens terms, random_u16() outputs the same value every time.
              */
             // init_segment_racing();
+#ifdef ENABLE_NETPLAY
+            netplay_game_before_race();
+#endif
             setup_race();
             TrackBrowser_ResetSelectedTrack(); // Same function as gCurrentlyLoadedTrackAddr
             break;
@@ -1167,6 +1176,9 @@ void thread5_iteration(void) {
         Graphics_PushFrame(gGfxPool->gfxPool);
         return;
     }
+#ifdef ENABLE_NETPLAY
+    netplay_game_begin_frame();
+#endif
     // Update the gamestate if it has changed (racing, menus, credits, etc.).
     if (gGamestateNext != gGamestate) {
         gGamestate = gGamestateNext;
@@ -1178,6 +1190,9 @@ void thread5_iteration(void) {
     FB_CreateFramebuffers();
     clear_framebuffer(0); // Clear the framebuffer
     game_state_handler();
+#ifdef ENABLE_NETPLAY
+    netplay_game_end_frame();
+#endif
 
     // call_render_hook();
 

@@ -40,6 +40,10 @@ endif()
 # Toggle for GLES (Required for many ARM/Mobile platforms)
 option(USE_OPENGLES "Use OpenGLES instead of Desktop OpenGL" OFF)
 
+# Online multiplayer (see docs/netplay.md). Uses strict floating point so that
+# two computers get the same results.
+option(ENABLE_NETPLAY "Enable online multiplayer" OFF)
+
 # Set game compilation version
 set(VERSION us)
 set(SKIP_XCODE_VERSION_CHECK ON)
@@ -110,6 +114,11 @@ file(
   "Resource.rc")
 
 list(APPEND ALL_FILES ${ALL_FILES_ROOT})
+
+if(ENABLE_NETPLAY)
+  list(APPEND ALL_FILES src/netplay/netplay_game.cpp
+       src/netplay/netplay_protocol.c src/netplay/netplay_replay.c)
+endif()
 
 # Exclude specific files from the ALL_FILES list
 list(FILTER ALL_FILES EXCLUDE REGEX ".*.inc.c")

@@ -1,6 +1,6 @@
 # Mode réseau : analyse et plan
 
-État : **étapes 0 et 1 faites.** Aucun code de jeu n'a été modifié.
+État : **étapes 0 et 1 faites, étape 2 en cours** : code écrit et compilé, déterminisme pas encore testé avec la ROM.
 
 Analyse faite sur le commit `ce0f935`. Les numéros de ligne correspondent à ce commit.
 Sauf mention « mesuré », les conclusions viennent de la lecture du code, pas d'une partie jouée.
@@ -86,7 +86,7 @@ deux processeurs. Une différence d'un bit suffit à désynchroniser une course.
 - Le stick est aussi calculé avec `cos`/`sin` dans libultraship, mais sur le PC du joueur, avant
   l'envoi. On transmet l'entier obtenu, donc c'est sans danger.
 
-À l'étape 2, une recherche automatique refusera tout nouvel appel interdit dans ces fichiers.
+Le test `forbidden_math` refuse tout nouvel appel interdit dans ces fichiers.
 Arch contre Windows paraît donc faisable, à prouver par les empreintes.
 
 **Réglages à comparer** (liste de départ) : `gEnableCustomCC`, `gCustomCC`, `gHarderCPU`,
@@ -127,15 +127,32 @@ Les particules partagent bien le générateur du gameplay : `src/code_80057C60.c
 désynchronise rien. Mais la moindre différence visuelle décale alors les objets tirés.
 La séparation reste donc utile, avec une règle : **dans le doute, un appel reste côté gameplay.**
 
-- Côté visuel : fumée et poussière des pneus, neige, feuilles, étoiles, ballons, menus.
-- Côté gameplay : tirage des objets, IA, position de départ, véhicules, boîtes, bananes, pingouins,
-  taupes, Thwomps.
+Classement proposé, **à valider avant de modifier le code** :
+
+| Côté visuel ou sonore | Fonctions |
+|---|---|
+| Particules des karts | Tous les tirages de `src/code_80057C60.c`, `generate_player_smoke()` |
+| Fumée, feuilles, neige, glace | `func_800750D8()`, `init_train_smoke()`, `init_object_leaf_particle()`, `func_80078288()`, `func_80083FD0()`, `SkySnow` |
+| Débris | `OMole::func_8008153C()` (terre), `OSnowman::func_80083538()` (neige) |
+| Décor et cérémonie | `OGrandPrixBalloons`, `OTrophy`, `StarEmitter`, cascade de `KoopaTroopaBeach::Tick()` |
+| Sons des trains et bateaux | `update_vehicle_trains()`, `update_vehicle_paddle_boats()`, `ATrain::Tick60fps()`, `ABoat::Tick60fps()` |
+| Menus | `src/menu_items.c` |
+
+| Côté gameplay | Fonctions |
+|---|---|
+| Objets | `RandomItemTable::Roll()`, `func_8007B040()` (Boo), `func_802B039C()` (bananes) |
+| Karts et IA | `update_cpu_path_completion()`, `cpu_use_item_strategy()`, `func_8000F124()`, positions de départ |
+| Véhicules | Constructeurs, `VehicleCollision()`, `handle_vehicle_interactions()` |
+| Obstacles | `OMoleGroup`, `OThwomp`, `OPenguin`, `OSnowman::func_80083868()`, `OBoos`, crabes |
+| **Dans le doute** | Petits sauts du kart (`update_player_kart_hop()`), rotation des boîtes (`src/racing/actors.c`), mouettes, caméras (`func_80016C3C()` et suivantes), `func_8007D070()`, `func_8007D360()` |
+
 - Hors mode réseau, les deux côtés utiliseront le même générateur, pour ne rien changer au jeu.
 
 ### Risques plus faibles
 
 - **Mémoire non initialisée :** `AActor` ne met pas à zéro `Flags`, `State`, `Pos` et d'autres
-  champs (`src/engine/Actor.h:17`). `actor_init()` en remplit une partie. À contrôler à l'étape 2.
+  champs (`src/engine/Actor.h:17`). Avec `ENABLE_NETPLAY`, son constructeur les met à zéro. Les
+  classes dérivées peuvent en avoir d'autres : les empreintes serviront à les repérer.
   GCC signale aussi quelques variables locales douteuses, à trier.
 - **Temps réel :** `osGetTime()`/`osGetCount()` servent au profilage, au son et à la caméra libre.
   Je n'ai pas trouvé d'usage dans la logique de course.
@@ -269,12 +286,46 @@ est dans `build/netplay/Release/`). Les deux empreintes affichées à la fin doi
 
 Pas encore géré : si l'autre joueur disparaît en pleine partie, le module attend sans limite (étape 4).
 
+### Étape 2 en détail
+
+- `netplay_replay` : fichier d'enregistrement (réglages, touches, empreintes de chaque image).
+- `netplay_hash` : empreinte par catégorie : karts, course, acteurs, objets, caméras, effets, hasard.
+- `netplay_game.cpp` : pont avec le jeu, appelé depuis `src/main.c` et `src/port/Game.cpp`.
+- Une course enregistrée ou rejouée démarre toujours d'un jeu neuf, sans passer par les menus : VS à 2,
+  100 cc, Mario et Luigi, Luigi Raceway. La graine du hasard est fixée juste avant le départ.
+- Le replay refuse de démarrer si les réglages du jeu ont changé depuis l'enregistrement.
+- Le fichier contient les réglages, les touches et les empreintes, mais aucune donnée du jeu.
+
+Compiler avec le mode réseau, dans un dossier séparé :
+
+```bash
+cmake -S . -B build-netplay -GNinja -DCMAKE_BUILD_TYPE=Release -DENABLE_NETPLAY=ON
+cmake --build build-netplay
+```
+
+**Test à faire avec la ROM**, depuis le dossier qui contient `mk64.o2r` :
+
+```bash
+./Spaghettify --record course1.skr
+```
+
+Faire 3 tours avec le joueur 1, bouger aussi le joueur 2 si possible, puis fermer le jeu après l'arrivée. Ensuite, deux fois :
+
+```bash
+./Spaghettify --replay course1.skr
+```
+
+Chaque replay doit afficher « Replay IDENTIQUE ». Sinon, `course1.skr.replay.log` donne la première image
+différente de chaque catégorie, et la première ligne indique où chercher. Ce journal est réécrit à
+chaque replay.
+
 ### Compiler le jeu sans ROM
 
 La CI du dépôt (`.github/workflows/linux-compile.yml`) compile l'exécutable sans ROM. La ROM ne
 sert qu'à créer `mk64.o2r`, nécessaire pour jouer.
-Je n'ai pas encore obtenu de compilation complète dans mon environnement : le téléchargement de
-`stb_image.h` y a échoué. L'étape 1 n'en dépend pas.
+La compilation complète réussit sous Linux (GCC 13), avec et sans `ENABLE_NETPLAY`. Si elle échoue sur
+`stbi_uc`, c'est que le téléchargement de `stb_image.h` a donné un fichier vide : copier
+`tools/stb/stb_image.h` dans `<dossier de compilation>/_deps/stb/`.
 
 ### Points à prévoir ensuite
 
@@ -289,7 +340,7 @@ Je n'ai pas encore obtenu de compilation complète dans mon environnement : le t
 ## 6. Décisions prises
 
 1. **Flottants stricts :** option CMake `ENABLE_NETPLAY`, désactivée par défaut. Sans elle, la
-   compilation reste identique à aujourd'hui. À ajouter à l'étape 2.
+   compilation reste identique à aujourd'hui.
 2. **Connexion refusée** si la version, le commit ou les options diffèrent.
 3. **Premier mode :** VS à 2 sur Luigi Raceway, puis Grand Prix à 2.
 4. **Délai :** 2 images de logique (67 ms) par défaut, réglable de 1 à 6.

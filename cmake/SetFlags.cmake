@@ -1,5 +1,9 @@
 if(MSVC)
-  target_compile_options(${PROJECT_NAME} PRIVATE /fp:fast)
+  if(ENABLE_NETPLAY)
+    target_compile_options(${PROJECT_NAME} PRIVATE /fp:precise)
+  else()
+    target_compile_options(${PROJECT_NAME} PRIVATE /fp:fast)
+  endif()
 
   if("${CMAKE_VS_PLATFORM_NAME}" STREQUAL "x64")
     target_compile_options(${PROJECT_NAME} PRIVATE
@@ -29,6 +33,11 @@ if(MSVC)
     string(REGEX REPLACE "/RTC(su|[1su])" "" ${fentry} "${${fentry}}")
   endforeach()
 else()
+  if(ENABLE_NETPLAY)
+    set(FLOAT_FLAGS -ffp-contract=off)
+  else()
+    set(FLOAT_FLAGS -ffast-math)
+  endif()
   target_compile_options(${PROJECT_NAME} PRIVATE
     -Wall
     -Wextra
@@ -36,7 +45,7 @@ else()
     -Wno-missing-field-initializers
     -Wno-parentheses
     -Wno-missing-braces
-    -ffast-math
+    ${FLOAT_FLAGS}
     -flto=auto
     -pipe)
   target_link_options(${PROJECT_NAME} PRIVATE -flto=auto)
@@ -116,6 +125,7 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
   NDEBUG
   VERSION_US=1
   "$<$<BOOL:${USE_OPENGLES}>:USE_OPENGLES>"
+  "$<$<BOOL:${ENABLE_NETPLAY}>:ENABLE_NETPLAY>"
   ENABLE_RUMBLE=1
   F3DEX_GBI=1
   _LANGUAGE_C

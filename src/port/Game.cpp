@@ -39,6 +39,10 @@
 #include <locale.h>
 #endif
 
+#ifdef ENABLE_NETPLAY
+#include "netplay/netplay_game.h"
+#endif
+
 extern "C" {
 #include "main.h"
 #include "audio/load.h"
@@ -1049,6 +1053,9 @@ extern "C"
     // overwrite=0 keeps any SHIP_HOME the user already set.
     setenv("SHIP_HOME", "~/Library/Application Support/SpaghettiKart", 0);
 #endif
+#ifdef ENABLE_NETPLAY
+    netplay_game_parse_args(argc, argv);
+#endif
     // load_wasm();
     GameEngine::Create();
     audio_init();
@@ -1075,6 +1082,12 @@ extern "C"
     if (CVarGetInteger("gEnableDebugMode", 0) == true) {
         gMenuSelection = START_MENU;
     }
+
+#ifdef ENABLE_NETPLAY
+    if (netplay_game_is_active()) {
+        gMenuSelection = START_MENU;
+    }
+#endif
 
     thread5_game_loop();
     gEditor.Load();

@@ -10,8 +10,29 @@ extern "C" {
 #include "racing/math_util.h"
 }
 
-AActor::AActor() {}
+#ifdef ENABLE_NETPLAY
+// The class leaves these members uninitialized: their value would differ between two computers.
+static void ClearUninitializedMembers(AActor* actor) {
+    actor->Flags = 0;
+    actor->Unk_04 = 0;
+    actor->State = 0;
+    actor->Unk_08 = 0.0f;
+    actor->BoundingBoxSize = 0.0f;
+    actor->Unk_16 = 0;
+    memset(actor->Pos, 0, sizeof(actor->Pos));
+    memset(&actor->Unk30, 0, sizeof(actor->Unk30));
+}
+#endif
+
+AActor::AActor() {
+#ifdef ENABLE_NETPLAY
+    ClearUninitializedMembers(this);
+#endif
+}
 AActor::AActor(SpawnParams params) {
+#ifdef ENABLE_NETPLAY
+    ClearUninitializedMembers(this);
+#endif
     ResourceName = "mk:actor"; // This needs to be overridden in derived classes
     SpawnPos = params.Location.value_or(FVector{0.0f, 0.0f, 0.0f});
     SpawnRot = params.Rotation.value_or(IRotator{0, 0, 0});
